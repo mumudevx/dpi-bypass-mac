@@ -174,6 +174,53 @@ the numbers:
   was developed on. A clean machine, an Intel Mac, and an older Homebrew that
   has no `brew trust` have all not been tried.
 
+## Roadmap
+
+Nothing here is built. Each item names what was measured and what is still a
+guess.
+
+### TLS 1.2 clients on TT Mobil (Discord's updater)
+
+**Observed 2026-11-27, TT Mobil AS20978, through an iPhone hotspot.** The
+Discord app sits on "checking for updates" and then fails, while `discord.com`
+opens in a browser on the same connection.
+
+- Discord's updater speaks TLS 1.2. Its ClientHello passes with
+  `tlsfrag:pos=snimid`, and the first 1388 bytes of the server's reply arrive.
+  Nothing follows; the updater gives up after about 15 s.
+- Reproduced without dpb. A TLS 1.2 handshake with the same split stalls after
+  1388 server bytes for `updates.discord.com` (3/3) and `discord.com` (2/2).
+  TLS 1.3 with the same split completes (2/2). TLS 1.2 to the same IP with
+  `cloudflare.com` as the SNI completes, split or not (4/4).
+- The trigger is therefore TLS 1.2 together with a blocked name, not the IP and
+  not the split. The reading that fits is that this DPI also inspects the
+  server's cleartext Certificate, which TLS 1.3 encrypts. That was inferred from
+  the table above, not confirmed with a packet capture.
+- Every rung in the ladder rewrites only the ClientHello, so none of them can
+  help here.
+
+**Ruled out as a way to build it.** Making the server send its Certificate in
+small segments from an unprivileged kernel socket does not work on macOS:
+`SO_RCVBUF` from 4096 down to 1 byte left the server's first segment at full
+size (18/18 attempts still cut off), and `TCP_MAXSEG` was either refused or
+ignored.
+
+**Still to do, in this order:**
+
+1. Measure, with a root probe that crafts its own TCP segments, whether a
+   server flight delivered in small segments gets past this DPI at all. It
+   reassembles TCP in the client direction, so it may do the same in the server
+   direction, in which case this item is closed as not possible.
+2. Only if that passes: a new rung, available in TUN mode only because it needs
+   raw packets. It would apply to a host only when the ClientHello is TLS 1.2
+   only, the host already needs desync on this network, and the flow dies after
+   the first server bytes. Plain stays the default and TLS 1.3 flows are never
+   touched.
+3. A way for the ladder to learn from a stall that happens after the first
+   response byte. Today such a failure is never retried, because bytes have
+   already reached the client. The first connection would still be lost; the
+   verdict would make the client's next attempt start on the new rung.
+
 ## Development
 
 ```sh
